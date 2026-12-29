@@ -3,9 +3,15 @@ import { z } from "zod";
 const blank = (v: unknown) => (v === "" ? undefined : v);
 const optional = z.preprocess(blank, z.string().trim().optional());
 
+/** Vercel knows its own address, so APP_URL is only needed there for a custom setup. */
+function vercelUrl(): string | undefined {
+  const host = process.env.VERCEL_ENV === "production" ? process.env.VERCEL_PROJECT_PRODUCTION_URL : process.env.VERCEL_URL;
+  return host ? `https://${host}` : undefined;
+}
+
 const schema = z.object({
   DATABASE_URL: z.string().min(1),
-  APP_URL: z.url().transform((v) => v.replace(/\/+$/, "")),
+  APP_URL: z.preprocess((v) => blank(v) ?? vercelUrl(), z.url()).transform((v) => v.replace(/\/+$/, "")),
   BETTER_AUTH_SECRET: z.string().min(32),
   /** 32 bytes, base64. Encrypts provider keys and TikTok tokens at rest. */
   ENCRYPTION_KEY: z.string().refine((v) => Buffer.from(v, "base64").length === 32, "must be 32 bytes in base64"),

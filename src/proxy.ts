@@ -28,7 +28,7 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(url, 308);
   }
   const nonce = btoa(crypto.randomUUID());
-  const policy = csp(nonce, process.env.NODE_ENV === "development", (process.env.APP_URL ?? "").startsWith("https://"));
+  const policy = csp(nonce, process.env.NODE_ENV === "development", (process.env.APP_URL ?? "").startsWith("https://") || Boolean(process.env.VERCEL));
   const headers = new Headers(request.headers);
   headers.set("x-nonce", nonce);
   headers.set("content-security-policy", policy);

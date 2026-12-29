@@ -54,10 +54,16 @@ npm run dev
 
 ## النشر على Vercel
 
-1. أنشئ قاعدة PostgreSQL مُدارة، واستخدم رابط الاتصال المجمّع (pooled).
-2. استورد المستودع في Vercel وأضف متغيرات البيئة.
-3. من جهازك، وبرابط قاعدة الإنتاج المباشر: `DATABASE_URL='...' npm run db:deploy`، ثم `db:seed` و`admin:create`. كرر `db:deploy` عند كل تحديث يضيف ملفات إلى `prisma/migrations`.
-4. المزامنة المجدولة في `vercel.json` يومية لأن الخطة المجانية لا تسمح بأكثر. في الخطة المدفوعة غيّرها إلى `*/10 * * * *`.
+لا تحتاج أي أوامر. بناء نسخة الإنتاج ينشئ الجداول ويضيف الخدمات المبدئية وأول مدير تلقائياً (`scripts/vercel-setup.ts`)، وتكراره آمن.
+
+1. من [vercel.com/new](https://vercel.com/new) استورد المستودع، والصق متغيرات البيئة، ثم اضغط Deploy. المطلوب: `BETTER_AUTH_SECRET` و`ENCRYPTION_KEY` و`CRON_SECRET` و`ADMIN_EMAIL` و`ADMIN_PASSWORD`، ومعها `PAYMENT_PROVIDER=sandbox` و`ALLOW_SANDBOX=true` للنسخة التجريبية.
+2. من تبويب Storage أنشئ قاعدة Neon في منطقة Frankfurt واربطها بالمشروع. يضيف Vercel متغيرات `DATABASE_URL` بنفسه.
+3. من Deployments اختر Redeploy. قبل هذه الخطوة يظهر خطأ في الموقع لأن القاعدة غير مربوطة.
+
+- `APP_URL` غير مطلوب، فالموقع يأخذ عنوانه من Vercel.
+- بعد أول دخول احذف `ADMIN_PASSWORD` من متغيرات البيئة.
+- المزامنة المجدولة يومية لأن خطة Hobby لا تسمح بأكثر. في الخطة المدفوعة غيّرها في `vercel.json` إلى `*/10 * * * *`.
+- قبل البيع الفعلي: احذف `ALLOW_SANDBOX`، واضبط `PAYMENT_PROVIDER=tap` و`TAP_SECRET_KEY`، وانتقل إلى خطة مدفوعة لأن خطة Hobby للاستخدام غير التجاري.
 
 ## النشر على VPS
 
