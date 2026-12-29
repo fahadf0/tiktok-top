@@ -1,0 +1,291 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CUSTOMER
+  SUPPORT
+  ADMIN
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  PAID
+  IN_PROGRESS
+  COMPLETED
+  PAUSED
+  REFUNDED
+}
+
+enum FulfillmentState {
+  /// Waiting to be sent (or, for the manual channel, waiting for the team).
+  QUEUED
+  /// Claimed by one worker. Only the claimer may call the provider.
+  SENDING
+  SENT
+  /// The provider definitely did not accept the order. Safe to retry.
+  FAILED
+  /// The outcome is unknown (timeout, dropped connection). A retry could
+  /// duplicate the order, so a person must check first.
+  UNKNOWN
+  /// A refund started, so this must never be sent.
+  CANCELLED
+}
+
+enum PaymentStatus {
+  INITIATED
+  CAPTURED
+  FAILED
+  REFUND_PENDING
+  REFUNDED
+}
+
+enum ServiceCategory {
+  VIEWS
+  REACH
+  CONTENT
+  ADS
+  INFLUENCER
+  ANALYTICS
+}
+
+model User {
+  id            String    @id
+  name          String
+  email         String    @unique
+  emailVerified Boolean   @default(false)
+  image         String?
+  role          Role      @default(CUSTOMER)
+  disabled      Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  sessions      Session[]
+  accounts      Account[]
+  orders        Order[]
+  tiktok        TikTokConnection?
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+}
+
+model RateLimit {
+  id          String @id @default(cuid())
+  key         String @unique
+  count       Int
+  lastRequest BigInt
+}
+
+/// TikTok Login Kit connection. Tokens are AES-256-GCM encrypted.
+model TikTokConnection {
+  id               String   @id @default(cuid())
+  userId           String   @unique
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  openId           String
+  username         String?
+  scope            String
+  accessTokenEnc   String
+  refreshTokenEnc  String
+  accessExpiresAt  DateTime
+  refreshExpiresAt DateTime
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+/// Money is stored in minor units (halalas, fils...) as integers.
+model Service {
+  id                String          @id @default(cuid())
+  slug              String          @unique
+  category          ServiceCategory
+  nameAr            String
+  nameEn            String
+  descriptionAr     String
+  descriptionEn     String
+  unitAr            String
+  unitEn            String
+  unitCost          Int
+  unitPrice         Int
+  minQuantity       Int             @default(1)
+  maxQuantity       Int             @default(1)
+  /// Ad-spend services: the customer also sets an ad budget.
+  usesBudget        Boolean         @default(false)
+  minBudget         Int             @default(0)
+  maxBudget         Int             @default(0)
+  /// Management fee on the budget, in basis points (1500 = 15%).
+  budgetFeeBps      Int             @default(0)
+  requiresPost      Boolean         @default(true)
+  requiresAdCode    Boolean         @default(false)
+  active            Boolean         @default(true)
+  sortOrder         Int             @default(0)
+  provider          String          @default("manual")
+  providerServiceId String?
+  deletedAt         DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  orders            Order[]
+}
+
+model Order {
+  id             String       @id @default(cuid())
+  number         String       @unique
+  userId         String
+  user           User         @relation(fields: [userId], references: [id])
+  serviceId      String
+  service        Service      @relation(fields: [serviceId], references: [id])
+  /// Double-submit guard: one order per form render.
+  submissionKey  String       @unique
+  tiktokUsername String
+  postUrl        String?
+  adCode         String?
+  notes          String?
+  // Snapshot of what was sold, so later price edits never change an order.
+  serviceNameAr  String
+  serviceNameEn  String
+  currency       String
+  quantity       Int
+  unitPrice      Int
+  budget         Int
+  budgetFee      Int
+  total          Int
+  cost           Int
+  status         OrderStatus  @default(PENDING_PAYMENT)
+  paidAt         DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  payments       Payment[]
+  fulfillment    Fulfillment?
+  events         OrderEvent[]
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+}
+
+model OrderEvent {
+  id        String       @id @default(cuid())
+  orderId   String
+  order     Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  from      OrderStatus?
+  to        OrderStatus?
+  note      String?
+  /// "system", "customer" or a staff user id.
+  actor     String
+  createdAt DateTime     @default(now())
+
+  @@index([orderId, createdAt])
+}
+
+model Payment {
+  id          String        @id @default(cuid())
+  orderId     String
+  order       Order         @relation(fields: [orderId], references: [id])
+  provider    String
+  providerRef String?       @unique
+  refundRef   String?       @unique
+  checkoutUrl String?
+  amount      Int
+  currency    String
+  status      PaymentStatus @default(INITIATED)
+  /// Captured money the order did not need (a second payment). Refund it.
+  surplus     Boolean       @default(false)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([orderId])
+  @@index([status, createdAt])
+}
+
+/// One row per order: the unique orderId is what stops a second dispatch.
+model Fulfillment {
+  id             String           @id @default(cuid())
+  orderId        String           @unique
+  order          Order            @relation(fields: [orderId], references: [id])
+  provider       String
+  state          FulfillmentState @default(QUEUED)
+  externalId     String?
+  externalStatus String?
+  metrics        Json?
+  lastResponse   Json?
+  lastError      String?
+  attempts       Int              @default(0)
+  claimedAt      DateTime?
+  sentAt         DateTime?
+  syncedAt       DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  @@index([state])
+}
+
+model ApiLog {
+  id           String   @id @default(cuid())
+  provider     String
+  operation    String
+  direction    String   @default("OUT")
+  method       String?
+  url          String?
+  request      Json?
+  response     Json?
+  statusCode   Int?
+  ok           Boolean
+  error        String?
+  durationMs   Int?
+  orderId      String?
+  createdAt    DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([orderId])
+  @@index([ok, createdAt])
+}
+
+model Setting {
+  key       String   @id
+  value     String
+  encrypted Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+}

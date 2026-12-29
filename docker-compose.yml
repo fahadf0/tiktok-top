@@ -1,0 +1,35 @@
+# POSTGRES_PASSWORD comes from .env. DATABASE_URL is built here, so the one in .env is not used.
+x-app-env: &app-env
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql://app:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/app
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app"]
+      interval: 5s
+      retries: 12
+
+  migrate:
+    build: { context: ., target: tools }
+    <<: *app-env
+    depends_on: { db: { condition: service_healthy } }
+
+  web:
+    build: { context: ., target: web }
+    <<: *app-env
+    restart: unless-stopped
+    # Only the reverse proxy on this machine can reach it.
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+volumes:
+  db:
